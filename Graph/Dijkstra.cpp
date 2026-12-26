@@ -1,10 +1,9 @@
 //dijkstra法
-/*計算量はO(Vlog(V)) firstが最短距離　secondが頂点の番号　
+/*計算量はO(ElogV) firstが最短距離　secondが頂点の番号　
 代入はこうするG[a].pb((edge){b,c});　
 頂点tへの経路復元はvector<ll> v=get_path(t);
 */
 struct edge{ll to,cost;};
-ll V;
 const ll MAX_V=2005;
 vector<edge> G[MAX_V];
 ll d[MAX_V];
