@@ -1,32 +1,51 @@
 // 遅延評価セグメント木
 /*
-    区間最小値・最大値を管理
-    set(i,x)          : i番目をxにセット（build前）
-    build()           : セグ木構築
-    Add(a,b,x)        : [a,b) に x を加算
-    update(a,b,x)     : [a,b) をすべて x に変更
-    query_min(a,b)    : [a,b) の最小値
-    query_max(a,b)    : [a,b) の最大値
+    区間最小値・最大値・区間和を管理
+    0-indexed、すべて半開区間 [a,b)
+
+    set(i,x)          : i番目をxにセット（build前） O(1)
+    build()           : セグ木構築                 O(N)
+    Add(a,b,x)        : [a,b) に x を加算          O(log N)
+    update(a,b,x)     : [a,b) をすべて x に変更    O(log N)
+    query_min(a,b)    : [a,b) の最小値             O(log N)
+    query_max(a,b)    : [a,b) の最大値             O(log N)
+    query_sum(a,b)    : [a,b) の総和               O(log N)
+
     find_rightest(a,b,x):
-        [a,b) で x以下の要素を持つ最右位置
+        [a,b) で x以下の要素を持つ最右位置         O(log N)
+        存在しなければ a-1
+
     find_leftest(a,b,x):
-        [a,b) で x以下の要素を持つ最左位置
+        [a,b) で x以下の要素を持つ最左位置         O(log N)
+        存在しなければ b
+
     使用例：
     RMQ<ll> rmq(N);
     rep(i,N) rmq.set(i,A[i]);
     rmq.build();
+
+    rmq.Add(l,r,x);
+    rmq.update(l,r,x);
+
     cout << rmq.query_min(l,r) << endl;
     cout << rmq.query_max(l,r) << endl;
+    cout << rmq.query_sum(l,r) << endl;
+
+    cout << rmq.find_rightest(l,r,x) << endl;
+    cout << rmq.find_leftest(l,r,x) << endl;
 */
+
 template <typename T>
 struct RMQ {
     const T INF = numeric_limits<T>::max();
     const T NINF = numeric_limits<T>::lowest();
 
-    int n;
+    int n = 1;
+    int size_;
 
     vector<T> dat_min;
     vector<T> dat_max;
+    vector<T> dat_sum;
 
     // 区間加算
     vector<T> lazy_add;
@@ -36,39 +55,55 @@ struct RMQ {
     vector<bool> has_set;
 
 
-    RMQ(int n_)
-        : n(),
-          dat_min(n_ * 4, INF),
-          dat_max(n_ * 4, NINF),
-          lazy_add(n_ * 4, 0),
-          lazy_set(n_ * 4, 0),
-          has_set(n_ * 4, false)
-    {
-        int x = 1;
-        while (x < n_) x *= 2;
-        n = x;
+    RMQ(int n_) : size_(n_) {
+        while (n < n_) n *= 2;
+
+        dat_min.assign(2 * n - 1, INF);
+        dat_max.assign(2 * n - 1, NINF);
+        dat_sum.assign(2 * n - 1, 0);
+
+        lazy_add.assign(n - 1, 0);
+        lazy_set.assign(n - 1, 0);
+        has_set.assign(n - 1, false);
     }
 
 
     // build前に使用
     void set(int i, T x) {
-        dat_min[i + n - 1] = x;
-        dat_max[i + n - 1] = x;
+        int k = i + n - 1;
+
+        dat_min[k] = x;
+        dat_max[k] = x;
+        dat_sum[k] = x;
+    }
+
+
+    // 左右の子ノードから親ノードの値を再計算
+    void pull(int k) {
+        int lc = 2 * k + 1;
+        int rc = 2 * k + 2;
+
+        dat_min[k] = min(dat_min[lc], dat_min[rc]);
+        dat_max[k] = max(dat_max[lc], dat_max[rc]);
+        dat_sum[k] = dat_sum[lc] + dat_sum[rc];
     }
 
 
     void build() {
         for (int k = n - 2; k >= 0; k--) {
-            dat_min[k] = min(dat_min[2 * k + 1], dat_min[2 * k + 2]);
-            dat_max[k] = max(dat_max[2 * k + 1], dat_max[2 * k + 2]);
+            pull(k);
         }
     }
 
 
     // ノードkを値xで全て上書き
-    void apply_set(int k, T x) {
+    // len：ノードkが管理する区間の長さ
+    void apply_set(int k, T x, int len) {
         dat_min[k] = x;
         dat_max[k] = x;
+        dat_sum[k] = x * len;
+
+        if (len == 1) return;  // 葉
 
         lazy_set[k] = x;
         has_set[k] = true;
@@ -79,9 +114,13 @@ struct RMQ {
 
 
     // ノードkにxを加算
-    void apply_add(int k, T x) {
+    // len：ノードkが管理する区間の長さ
+    void apply_add(int k, T x, int len) {
         dat_min[k] += x;
         dat_max[k] += x;
+        dat_sum[k] += x * len;
+
+        if (len == 1) return;  // 葉
 
         if (has_set[k]) {
             lazy_set[k] += x;
@@ -92,24 +131,24 @@ struct RMQ {
 
 
     // 遅延情報を子に伝播
-    void eval(int k) {
-        if (k >= n - 1) return;  // 葉
+    void eval(int k, int len) {
+        if (len == 1) return;  // 葉
 
         int lc = 2 * k + 1;
         int rc = 2 * k + 2;
 
         // 代入を先に伝える
         if (has_set[k]) {
-            apply_set(lc, lazy_set[k]);
-            apply_set(rc, lazy_set[k]);
+            apply_set(lc, lazy_set[k], len / 2);
+            apply_set(rc, lazy_set[k], len / 2);
 
             has_set[k] = false;
         }
 
         // 加算を伝える
         if (lazy_add[k] != 0) {
-            apply_add(lc, lazy_add[k]);
-            apply_add(rc, lazy_add[k]);
+            apply_add(lc, lazy_add[k], len / 2);
+            apply_add(rc, lazy_add[k], len / 2);
 
             lazy_add[k] = 0;
         }
@@ -124,22 +163,18 @@ struct RMQ {
         if (r <= a || b <= l) return;
 
         if (a <= l && r <= b) {
-            apply_add(k, x);
+            apply_add(k, x, r - l);
             return;
         }
 
-        eval(k);
+        eval(k, r - l);
 
         int mid = (l + r) / 2;
 
         Add(a, b, x, 2 * k + 1, l, mid);
         Add(a, b, x, 2 * k + 2, mid, r);
 
-        dat_min[k] = min(dat_min[2 * k + 1],
-                         dat_min[2 * k + 2]);
-
-        dat_max[k] = max(dat_max[2 * k + 1],
-                         dat_max[2 * k + 2]);
+        pull(k);
     }
 
 
@@ -156,22 +191,18 @@ struct RMQ {
         if (r <= a || b <= l) return;
 
         if (a <= l && r <= b) {
-            apply_set(k, x);
+            apply_set(k, x, r - l);
             return;
         }
 
-        eval(k);
+        eval(k, r - l);
 
         int mid = (l + r) / 2;
 
         update(a, b, x, 2 * k + 1, l, mid);
         update(a, b, x, 2 * k + 2, mid, r);
 
-        dat_min[k] = min(dat_min[2 * k + 1],
-                         dat_min[2 * k + 2]);
-
-        dat_max[k] = max(dat_max[2 * k + 1],
-                         dat_max[2 * k + 2]);
+        pull(k);
     }
 
 
@@ -181,7 +212,7 @@ struct RMQ {
 
 
     // --------------------
-    // 最小値
+    // 区間最小値
     // --------------------
 
     T query_min_sub(int a, int b, int k, int l, int r) {
@@ -193,7 +224,7 @@ struct RMQ {
             return dat_min[k];
         }
 
-        eval(k);
+        eval(k, r - l);
 
         int mid = (l + r) / 2;
 
@@ -210,7 +241,7 @@ struct RMQ {
 
 
     // --------------------
-    // 最大値
+    // 区間最大値
     // --------------------
 
     T query_max_sub(int a, int b, int k, int l, int r) {
@@ -222,7 +253,7 @@ struct RMQ {
             return dat_max[k];
         }
 
-        eval(k);
+        eval(k, r - l);
 
         int mid = (l + r) / 2;
 
@@ -236,6 +267,36 @@ struct RMQ {
     T query_max(int a, int b) {
         return query_max_sub(a, b, 0, 0, n);
     }
+
+
+    // --------------------
+    // 区間和
+    // --------------------
+
+    T query_sum_sub(int a, int b, int k, int l, int r) {
+        if (r <= a || b <= l) {
+            return 0;
+        }
+
+        if (a <= l && r <= b) {
+            return dat_sum[k];
+        }
+
+        eval(k, r - l);
+
+        int mid = (l + r) / 2;
+
+        T vl = query_sum_sub(a, b, 2 * k + 1, l, mid);
+        T vr = query_sum_sub(a, b, 2 * k + 2, mid, r);
+
+        return vl + vr;
+    }
+
+
+    T query_sum(int a, int b) {
+        return query_sum_sub(a, b, 0, 0, n);
+    }
+
 
     // --------------------
     // x以下の最右位置
@@ -253,11 +314,11 @@ struct RMQ {
             return a - 1;
         }
 
-        if (k >= n - 1) {
-            return k - (n - 1);
+        if (r - l == 1) {
+            return l;
         }
 
-        eval(k);
+        eval(k, r - l);
 
         int mid = (l + r) / 2;
 
@@ -294,11 +355,11 @@ struct RMQ {
             return b;
         }
 
-        if (k >= n - 1) {
-            return k - (n - 1);
+        if (r - l == 1) {
+            return l;
         }
 
-        eval(k);
+        eval(k, r - l);
 
         int mid = (l + r) / 2;
 
@@ -329,9 +390,9 @@ struct RMQ {
 
 
     void print() {
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < size_; i++) {
             cout << (*this)[i];
-            if (i + 1 != n) cout << ",";
+            if (i + 1 != size_) cout << ",";
         }
         cout << endl;
     }
